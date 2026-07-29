@@ -5,7 +5,8 @@
 ;; A minimalist project/tab switcher inspired by tmux-sessionizer.
 ;; Register project sources (fixed paths or directory trees), pick one with
 ;; completion, and switch to an existing tab or create a new one.  Bare git
-;; repositories are expanded into their worktrees.
+;; repositories are expanded into their worktrees.  Called with an argument,
+;; it opens a given path or runs a function in a dedicated tab.
 
 ;;; Code:
 
@@ -267,12 +268,58 @@ manually-created or restored tabs still hide their project entry."
                   (tab-sessionizer--create-tab record))))
     (_ (error "Unknown tab-sessionizer candidate kind"))))
 
-;;;###autoload
-(defun tab-sessionizer ()
-  "Switch to an existing project tab or create a new one.
-Registered projects are offered via `completing-read'.  Open tabs appear
-first; projects already open are deduplicated from the rest."
-  (interactive)
+(defun tab-sessionizer--function-name (fn)
+  "Return a display name for function FN."
+  (cond
+   ((symbolp fn) (symbol-name fn))
+   ((subrp fn) (or (subr-name fn) "<function>"))
+   (t "<function>")))
+
+(defun tab-sessionizer--function-tab-name (fn)
+  "Return the tab name for a function tab running FN."
+  (concat "[fn] " (tab-sessionizer--function-name fn)))
+
+(defun tab-sessionizer--find-function-tab-index (fn)
+  "Return the 1-based index of the tab whose function is FN."
+  (let ((tabs (tab-bar-tabs))
+        (index 1))
+    (catch 'found
+      (dolist (tab tabs)
+        (when (eq fn (alist-get 'tab-sessionizer-function tab))
+          (throw 'found index))
+        (setq index (1+ index)))
+      nil)))
+
+(defun tab-sessionizer--create-function-tab (fn)
+  "Create a new tab, name it after FN, and run FN."
+  (unless tab-bar-mode
+    (tab-bar-mode 1))
+  (tab-bar-new-tab)
+  (tab-bar-rename-tab (tab-sessionizer--function-tab-name fn))
+  (let ((tab (tab-bar--current-tab)))
+    (setf (alist-get 'tab-sessionizer-function tab) fn))
+  (funcall fn))
+
+(defun tab-sessionizer--open-path (path)
+  "Open directory PATH in a tab, creating one if needed."
+  (let* ((expanded (expand-file-name path))
+         (record (list :path expanded :type 'plain))
+         (tab-index (tab-sessionizer--find-tab-index expanded)))
+    (if tab-index
+        (tab-bar-select-tab tab-index)
+      (unless (file-directory-p expanded)
+        (error "Not a directory: %s" expanded))
+      (tab-sessionizer--create-tab record))))
+
+(defun tab-sessionizer--open-function (fn)
+  "Open a tab running function FN, creating one if needed."
+  (let ((tab-index (tab-sessionizer--find-function-tab-index fn)))
+    (if tab-index
+        (tab-bar-select-tab tab-index)
+      (tab-sessionizer--create-function-tab fn))))
+
+(defun tab-sessionizer--interactive ()
+  "Show the interactive project/tab picker."
   (when (null tab-sessionizer-sources)
     (error "No tab-sessionizer sources configured; set `tab-sessionizer-sources'"))
   (let* ((tab-candidates (tab-sessionizer--tab-candidates))
@@ -283,6 +330,21 @@ first; projects already open are deduplicated from the rest."
          (selected (completing-read "Project/tab: " candidates nil t)))
     (when selected
       (tab-sessionizer--dispatch (cdr (assoc selected candidates))))))
+
+;;;###autoload
+(defun tab-sessionizer (&optional arg)
+  "Switch to an existing project tab or create a new one.
+With no ARG, show the interactive picker.
+With a string ARG, treat it as an absolute directory path and open it.
+With a function ARG, create a tab named after the function and run it.
+Function tabs are named \"[fn] FUNCTION-NAME\" so they do not collide
+with project paths."
+  (interactive)
+  (cond
+   ((null arg) (tab-sessionizer--interactive))
+   ((stringp arg) (tab-sessionizer--open-path arg))
+   ((functionp arg) (tab-sessionizer--open-function arg))
+   (t (error "Invalid tab-sessionizer argument: %S" arg))))
 
 (provide 'tab-sessionizer)
 ;;; tab-sessionizer.el ends here
