@@ -242,8 +242,10 @@ manually-created or restored tabs still hide their project entry."
   (let ((tab (tab-bar--current-tab)))
     (setf (alist-get 'tab-sessionizer-path tab) path)))
 
-(defun tab-sessionizer--create-tab (record)
-  "Create a new tab for RECORD and switch to its project or directory."
+(defun tab-sessionizer--create-tab (record &optional file)
+  "Create a new tab for RECORD and switch to its project or directory.
+If FILE is non-nil, open that file instead of prompting with
+`project-switch-project' or falling back to `dired'."
   (unless tab-bar-mode
     (tab-bar-mode 1))
   (tab-bar-new-tab)
@@ -251,10 +253,11 @@ manually-created or restored tabs still hide their project entry."
   (let ((path (plist-get record :path))
         (type (plist-get record :type)))
     (tab-sessionizer--set-current-tab-path path)
-    (if (and (not (eq type 'bare))
-             (project-current nil path))
-        (project-switch-project path)
-      (dired path))))
+    (cond (file (find-file (expand-file-name file path)))
+          ((and (not (eq type 'bare))
+                (project-current nil path))
+           (project-switch-project path))
+          (t (dired path)))))
 
 (defun tab-sessionizer--dispatch (candidate)
   "Switch to or create a tab for CANDIDATE."
@@ -300,8 +303,9 @@ manually-created or restored tabs still hide their project entry."
     (setf (alist-get 'tab-sessionizer-function tab) fn))
   (funcall fn))
 
-(defun tab-sessionizer--open-path (path)
-  "Open directory PATH in a tab, creating one if needed."
+(defun tab-sessionizer--open-path (path &optional file)
+  "Open directory PATH in a tab, creating one if needed.
+If FILE is non-nil, open it in the new tab."
   (let* ((expanded (expand-file-name path))
          (record (list :path expanded :type 'plain))
          (tab-index (tab-sessionizer--find-tab-index expanded)))
@@ -309,7 +313,7 @@ manually-created or restored tabs still hide their project entry."
         (tab-bar-select-tab tab-index)
       (unless (file-directory-p expanded)
         (error "Not a directory: %s" expanded))
-      (tab-sessionizer--create-tab record))))
+      (tab-sessionizer--create-tab record file))))
 
 (defun tab-sessionizer--open-function (fn)
   "Open a tab running function FN, creating one if needed."
@@ -332,17 +336,18 @@ manually-created or restored tabs still hide their project entry."
       (tab-sessionizer--dispatch (cdr (assoc selected candidates))))))
 
 ;;;###autoload
-(defun tab-sessionizer (&optional arg)
+(defun tab-sessionizer (&optional arg file)
   "Switch to an existing project tab or create a new one.
 With no ARG, show the interactive picker.
 With a string ARG, treat it as an absolute directory path and open it.
+When FILE is non-nil, open it inside the directory given by string ARG.
 With a function ARG, create a tab named after the function and run it.
 Function tabs are named \"[fn] FUNCTION-NAME\" so they do not collide
 with project paths."
   (interactive)
   (cond
    ((null arg) (tab-sessionizer--interactive))
-   ((stringp arg) (tab-sessionizer--open-path arg))
+   ((stringp arg) (tab-sessionizer--open-path arg file))
    ((functionp arg) (tab-sessionizer--open-function arg))
    (t (error "Invalid tab-sessionizer argument: %S" arg))))
 
